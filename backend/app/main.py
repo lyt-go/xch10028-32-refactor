@@ -12,7 +12,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.schemas import EntryPayload
 from app.services import service_for
+from app.services.source_citation import source_citation_service
 from app.store import store
 
 app = FastAPI(title="考古发掘资料管理系统", version="1.0.0")
@@ -182,6 +184,65 @@ def paper_research_materials(paper_id: int) -> dict[str, Any]:
     if svc is None:
         raise HTTPException(status_code=500, detail="论文服务未注册")
     return svc.paper_research_materials(paper_id)
+
+
+# --- 出处核验明细 / 附图勘误（报告汇总与论文素材共用） ---
+
+
+@app.post("/api/source-citations")
+def register_source_citation(payload: EntryPayload) -> dict[str, Any]:
+    """登记一条现场引用出处并受理，返回出处受理号与核验结论。"""
+    result = source_citation_service.register_citation(payload.values)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message"))
+    return result
+
+
+@app.get("/api/source-verification")
+def source_verification(
+    report_code: str | None = None,
+    paper_code: str | None = None,
+    site_code: str | None = None,
+    chapter: str | None = None,
+) -> dict[str, Any]:
+    """共用的可核实出处核验明细（报告汇总/论文素材同一读取口径）。"""
+    return source_citation_service.verification_details(
+        site_code=site_code, report_code=report_code,
+        paper_code=paper_code, chapter=chapter,
+    )
+
+
+@app.post("/api/corrigenda")
+def submit_corrigendum(payload: EntryPayload) -> dict[str, Any]:
+    """报告补报附图出处勘误；须先取得报告正文的出处受理号。"""
+    result = source_citation_service.submit_corrigendum(payload.values)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message"))
+    return result
+
+
+@app.post("/api/corrigenda/{corrigendum_id}/verify")
+def complete_corrigendum(corrigendum_id: int, payload: EntryPayload) -> dict[str, Any]:
+    """图证补核完成：勘误生效，对应附图出处核验通过。"""
+    result = source_citation_service.complete_corrigendum(
+        corrigendum_id, payload.values
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message"))
+    return result
+
+
+@app.get("/api/publication-review")
+def publication_review(
+    report_code: str | None = None, paper_code: str | None = None
+) -> dict[str, Any]:
+    """标记发表成套核对回执：可发正文、待核图证、老议程与同名章节比对。"""
+    result = source_citation_service.publication_review(
+        report_code=report_code, paper_code=paper_code
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("message"))
+    return result
 
 
 @app.get("/api/team-contribution/{team_id}")

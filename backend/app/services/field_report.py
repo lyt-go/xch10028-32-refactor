@@ -2,6 +2,7 @@
 from __future__ import annotations
 from typing import Any
 from app.services.base import BaseModuleService
+from app.services.source_citation import source_citation_service
 from app.store import store
 
 
@@ -23,7 +24,11 @@ class FieldReportService(BaseModuleService):
     ]
 
     def report_aggregation(self, report_id: int) -> dict[str, Any]:
-        """报告汇总：聚合遗址下所有发掘资料。"""
+        """报告汇总：聚合遗址下所有发掘资料。
+
+        出处部分统一走 :class:`SourceCitationService` 的核验明细，
+        与论文素材共用同一套可核实出处读取；既有汇总字段、顺序与空列表口径不变。
+        """
         entry = store.find(self.MODULE, report_id)
         if entry is None:
             return {"ok": False, "message": f"报告 {report_id} 不存在"}
@@ -46,4 +51,9 @@ class FieldReportService(BaseModuleService):
                 "ceramic_publications": len(ceramics),
             },
             "ready_for_publication": journals_count > 0 and artifacts_count > 0,
+            # 新增：共用的可核实出处核验明细（不改动上方任何既有字段）。
+            "source_verification": source_citation_service.verification_details(
+                site_code=str(site_code),
+                report_code=str(entry.get("报告编号", "")),
+            ),
         }

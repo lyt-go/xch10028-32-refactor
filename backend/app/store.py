@@ -19,6 +19,15 @@ class Store:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS modules (name TEXT PRIMARY KEY, records TEXT NOT NULL)"
             )
+            # 出处核验明细与附图勘误独立成表，不进入通用 modules 口径。
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS source_citations ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS source_corrigenda ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)"
+            )
             db.executemany(
                 "INSERT OR IGNORE INTO modules VALUES (?,?)",
                 [
@@ -89,6 +98,76 @@ class Store:
         ]:
             cards.append({"label": label, "value": sum(row[field] for row in modules)})
         return {"cards": cards, "modules": modules}
+
+    # --- 出处核验明细 / 附图勘误（独立表，不混入通用模块口径） ---
+
+    def citation_rows(self) -> list[dict]:
+        with closing(self.connect()) as db:
+            return [
+                json.loads(encoded)
+                for (encoded,) in db.execute(
+                    "SELECT payload FROM source_citations ORDER BY id"
+                )
+            ]
+
+    def corrigendum_rows(self) -> list[dict]:
+        with closing(self.connect()) as db:
+            return [
+                json.loads(encoded)
+                for (encoded,) in db.execute(
+                    "SELECT payload FROM source_corrigenda ORDER BY id"
+                )
+            ]
+
+    def insert_citation(self, payload: dict) -> dict:
+        return self._insert_payload("source_citations", payload)
+
+    def insert_corrigendum(self, payload: dict) -> dict:
+        return self._insert_payload("source_corrigenda", payload)
+
+    def update_corrigendum(self, entry_id: int, patch: dict) -> dict | None:
+        with closing(self.connect()) as db, db:
+            row = db.execute(
+                "SELECT payload FROM source_corrigenda WHERE id=?", (entry_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row[0])
+            payload.update(patch)
+            db.execute(
+                "UPDATE source_corrigenda SET payload=? WHERE id=?",
+                (json.dumps(payload, ensure_ascii=False), entry_id),
+            )
+            return payload
+
+    def update_citation(self, entry_id: int, patch: dict) -> dict | None:
+        with closing(self.connect()) as db, db:
+            row = db.execute(
+                "SELECT payload FROM source_citations WHERE id=?", (entry_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row[0])
+            payload.update(patch)
+            db.execute(
+                "UPDATE source_citations SET payload=? WHERE id=?",
+                (json.dumps(payload, ensure_ascii=False), entry_id),
+            )
+            return payload
+
+    def _insert_payload(self, table: str, payload: dict) -> dict:
+        with closing(self.connect()) as db, db:
+            cur = db.execute(
+                f"INSERT INTO {table}(payload) VALUES (?)",
+                (json.dumps(payload, ensure_ascii=False),),
+            )
+            stored = dict(payload)
+            stored["id"] = cur.lastrowid
+            db.execute(
+                f"UPDATE {table} SET payload=? WHERE id=?",
+                (json.dumps(stored, ensure_ascii=False), cur.lastrowid),
+            )
+            return stored
 
 
 store = Store()
